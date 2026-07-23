@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="280" viewBox="0 0 960 280" role="img" aria-label="StreamPulse architecture">
+  <rect width="960" height="280" fill="#070b12"/>
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2dd4bf"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+  </defs>
+  <text x="32" y="36" fill="#2dd4bf" font-family="Segoe UI, sans-serif" font-size="14" font-weight="700" letter-spacing="2">STREAMPULSE</text>
+  <g font-family="Segoe UI, sans-serif" font-size="13" fill="#e8eef7">
+    <rect x="40" y="70" width="130" height="56" rx="10" fill="#0f1724" stroke="#243247"/>
+    <text x="105" y="95" text-anchor="middle">Producer</text>
+    <text x="105" y="112" text-anchor="middle" fill="#8b9bb4" font-size="11">events</text>
+
+    <rect x="220" y="70" width="130" height="56" rx="10" fill="#0f1724" stroke="#243247"/>
+    <text x="285" y="95" text-anchor="middle">Kafka</text>
+    <text x="285" y="112" text-anchor="middle" fill="#8b9bb4" font-size="11">KRaft topics</text>
+
+    <rect x="400" y="40" width="150" height="56" rx="10" fill="#0f1724" stroke="#2dd4bf"/>
+    <text x="475" y="65" text-anchor="middle">Processor</text>
+    <text x="475" y="82" text-anchor="middle" fill="#8b9bb4" font-size="11">windows + fraud</text>
+
+    <rect x="400" y="116" width="150" height="56" rx="10" fill="#0f1724" stroke="#38bdf8"/>
+    <text x="475" y="141" text-anchor="middle">Flink</text>
+    <text x="475" y="158" text-anchor="middle" fill="#8b9bb4" font-size="11">JM/TM + SQL</text>
+
+    <rect x="600" y="70" width="130" height="56" rx="10" fill="#0f1724" stroke="#243247"/>
+    <text x="665" y="95" text-anchor="middle">ClickHouse</text>
+    <text x="665" y="112" text-anchor="middle" fill="#8b9bb4" font-size="11">OLAP + MVs</text>
+
+    <rect x="780" y="70" width="130" height="56" rx="10" fill="#0f1724" stroke="#243247"/>
+    <text x="845" y="95" text-anchor="middle">API + UI</text>
+    <text x="845" y="112" text-anchor="middle" fill="#8b9bb4" font-size="11">live dashboard</text>
+  </g>
+  <g stroke="url(#g)" stroke-width="2" fill="none">
+    <path d="M170 98 H220"/>
+    <path d="M350 98 H400"/>
+    <path d="M550 68 H600"/>
+    <path d="M550 144 H580 V98 H600"/>
+    <path d="M730 98 H780"/>
+  </g>
+  <text x="32" y="230" fill="#8b9bb4" font-family="Segoe UI, sans-serif" font-size="12">Raw events ’ stream processing ’ OLAP store ’ query &amp; visualize</text>
+  <text x="32" y="252" fill="#8b9bb4" font-family="Segoe UI, sans-serif" font-size="12">Topics: commerce.events.raw · metrics.minute · sessions · alerts.fraud · dlq</text>
+</svg>

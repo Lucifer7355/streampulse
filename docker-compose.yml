@@ -1,0 +1,245 @@
+services:
+  kafka:
+    image: apache/kafka:3.7.0
+    container_name: streampulse-kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 40s
+    networks:
+      - streampulse
+
+  kafka-init:
+    image: apache/kafka:3.7.0
+    container_name: streampulse-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic commerce.events.raw --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic commerce.metrics.minute --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic commerce.sessions --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic commerce.alerts.fraud --partitions 3 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic commerce.events.dlq --partitions 1 --replication-factor 1
+        echo "Kafka topics ready"
+    networks:
+      - streampulse
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    container_name: streampulse-clickhouse
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    volumes:
+      - ./clickhouse/config/users.xml:/etc/clickhouse-server/users.d/default-user.xml:ro
+      - ./clickhouse/init:/init:ro
+      - clickhouse_data:/var/lib/clickhouse
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - streampulse
+
+  clickhouse-init:
+    image: clickhouse/clickhouse-server:24.8
+    container_name: streampulse-clickhouse-init
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        clickhouse-client --host clickhouse --multiquery < /init/01_schema.sql
+        echo "ClickHouse schema applied"
+    volumes:
+      - ./clickhouse/init:/init:ro
+    networks:
+      - streampulse
+
+  flink-jobmanager:
+    image: flink:1.18-java11
+    container_name: streampulse-flink-jm
+    command: jobmanager
+    ports:
+      - "8081:8081"
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        parallelism.default: 2
+        taskmanager.numberOfTaskSlots: 4
+        execution.checkpointing.interval: 10000
+        state.backend.type: hashmap
+        restart-strategy.type: fixed-delay
+        restart-strategy.fixed-delay.attempts: 5
+        restart-strategy.fixed-delay.delay: 10s
+    volumes:
+      - ./flink-jobs:/opt/flink/usrlib/jobs
+      - ./flink-jobs/lib:/opt/flink/usrlib
+      - flink_checkpoints:/tmp/flink-checkpoints
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8081/overview || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    networks:
+      - streampulse
+
+  flink-taskmanager:
+    image: flink:1.18-java11
+    container_name: streampulse-flink-tm
+    depends_on:
+      flink-jobmanager:
+        condition: service_healthy
+    command: taskmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        taskmanager.numberOfTaskSlots: 4
+        parallelism.default: 2
+    volumes:
+      - ./flink-jobs:/opt/flink/usrlib/jobs
+      - ./flink-jobs/lib:/opt/flink/usrlib
+      - flink_checkpoints:/tmp/flink-checkpoints
+    networks:
+      - streampulse
+
+  flink-sql-client:
+    image: flink:1.18-java11
+    container_name: streampulse-flink-sql
+    depends_on:
+      flink-jobmanager:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        echo "Waiting for connector jars..."
+        sleep 5
+        /opt/flink/bin/sql-client.sh -f /opt/flink/usrlib/jobs/sql/pipeline.sql
+    volumes:
+      - ./flink-jobs:/opt/flink/usrlib/jobs
+      - ./flink-jobs/lib:/opt/flink/lib/usrlib
+    networks:
+      - streampulse
+    profiles:
+      - flink-sql
+
+  producer:
+    build: ./producer
+    container_name: streampulse-producer
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      TOPIC: commerce.events.raw
+      EVENTS_PER_SECOND: "40"
+      FRAUD_RATE: "0.02"
+    networks:
+      - streampulse
+    restart: unless-stopped
+
+  sink:
+    build: ./sink
+    container_name: streampulse-sink
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      clickhouse-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: "8123"
+      CLICKHOUSE_DB: streampulse
+    networks:
+      - streampulse
+    restart: unless-stopped
+
+  processor:
+    build: ./processor
+    container_name: streampulse-processor
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      RAW_TOPIC: commerce.events.raw
+      METRICS_TOPIC: commerce.metrics.minute
+      SESSIONS_TOPIC: commerce.sessions
+      ALERTS_TOPIC: commerce.alerts.fraud
+      DLQ_TOPIC: commerce.events.dlq
+      WINDOW_SECONDS: "60"
+      SESSION_GAP_SECONDS: "90"
+    networks:
+      - streampulse
+    restart: unless-stopped
+
+  api:
+    build: ./api
+    container_name: streampulse-api
+    depends_on:
+      clickhouse-init:
+        condition: service_completed_successfully
+    ports:
+      - "8000:8000"
+    environment:
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: "8123"
+      CLICKHOUSE_DB: streampulse
+      CORS_ORIGINS: "http://localhost:5173,http://localhost:3000"
+    networks:
+      - streampulse
+    restart: unless-stopped
+
+  dashboard:
+    build: ./dashboard
+    container_name: streampulse-dashboard
+    depends_on:
+      - api
+    ports:
+      - "5173:80"
+    networks:
+      - streampulse
+    restart: unless-stopped
+
+networks:
+  streampulse:
+    driver: bridge
+
+volumes:
+  clickhouse_data:
+  flink_checkpoints:
