@@ -6,6 +6,8 @@ I built this to practice (and showcase) end-to-end streaming: ingest → windowe
 
 ![Architecture](docs/architecture.svg)
 
+> If the diagram does not show in some viewers, open [`docs/architecture.svg`](docs/architecture.svg) directly.
+
 ## Design docs
 
 | Document | What it covers |
